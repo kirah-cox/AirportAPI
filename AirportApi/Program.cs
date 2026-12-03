@@ -34,7 +34,8 @@ builder.Services.AddControllers()
     // so skip repeated references instead of throwing when serializing to JSON.
     .AddJsonOptions(o => o.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles);
 builder.Services.AddOpenApi();
-
+builder.Services.AddScoped<AbsenceService>();
+builder.Services.AddScoped<CertificationService>();
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
