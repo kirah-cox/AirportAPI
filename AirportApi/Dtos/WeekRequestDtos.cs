@@ -13,3 +13,6 @@ public record ChoiceResponse(
 public record WeekRequestResponse (
     int Id, string Status, DateTime RequestDate, List<ChoiceResponse> Choices
 );
+
+public record ChoiceInput(int DayOfWeekId, int LocationId, int PostitionId);
+public record WeekRequestInput(List<ChoiceInput> Choices);

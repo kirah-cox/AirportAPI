@@ -1,4 +1,5 @@
 using AirportApi.Dtos;
+using AirportApi.Services;
 using AirportAPi.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,7 +8,7 @@ namespace AirportApi.Controllers;
 [ApiController]
 [Route("api/employees/{employeeId:int}/week-request")]
 
-public class WeekRequestController(WeekRequestService weekRequest):ControllerBase
+public class WeekRequestController(WeekRequestService weekRequest, EmployeeService employees):ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<WeekRequestResponse>> Get(int employeeId)
@@ -16,5 +17,17 @@ public class WeekRequestController(WeekRequestService weekRequest):ControllerBas
         if (request is null)
             return NotFound();
         return Ok(request);
+    }
+
+    [HttpPut]
+    public async Task<ActionResult<WeekRequestResponse>> Put(int employeeId, WeekRequestInput input)
+    {
+        if (await employees.GetByIdAsync(employeeId) is null)
+            return NotFound($"No employee with id {employeeId}.");
+        var error = await weekRequest.SaveAsync(employeeId, input);
+        if (error is not null)
+            return BadRequest(error);
+        
+        return Ok(await weekRequest.GetForEmployeeAsync(employeeId));
     }
 }
