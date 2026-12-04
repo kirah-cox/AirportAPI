@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using AirportApi.Data;
 using AirportApi.Services;
+using AirportAPi.Services;
 using Microsoft.EntityFrameworkCore;
 
 // Load DB_* variables from the .env file at the repo root (searches parent folders).
@@ -34,6 +35,10 @@ builder.Services.AddControllers()
     // so skip repeated references instead of throwing when serializing to JSON.
     .AddJsonOptions(o => o.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles);
 builder.Services.AddOpenApi();
+builder.Services.AddScoped<AbsenceService>();
+builder.Services.AddScoped<CertificationService>();
+builder.Services.AddScoped<LookupService>();
+builder.Services.AddScoped<WeekRequestService>();
 
 var app = builder.Build();
 
