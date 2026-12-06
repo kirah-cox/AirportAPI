@@ -38,6 +38,7 @@ builder.Services.AddOpenApi();
 builder.Services.AddScoped<AbsenceService>();
 builder.Services.AddScoped<CertificationService>();
 builder.Services.AddScoped<LookupService>();
+builder.Services.AddScoped<AdminService>();
 builder.Services.AddScoped<WeekRequestService>();
 
 var app = builder.Build();
