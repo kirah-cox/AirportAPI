@@ -30,6 +30,8 @@ public partial class AirportContext : DbContext
 
     public virtual DbSet<Location> Locations { get; set; }
 
+    public virtual DbSet<Message> Messages { get; set; }
+
     public virtual DbSet<Position> Positions { get; set; }
 
     public virtual DbSet<PositionCertification> PositionCertifications { get; set; }
@@ -56,6 +58,7 @@ public partial class AirportContext : DbContext
             entity.Property(e => e.EmployeeId).HasColumnName("employee_id");
             entity.Property(e => e.EndDate).HasColumnName("end_date");
             entity.Property(e => e.StartDate).HasColumnName("start_date");
+            entity.Property(e => e.Reason).HasColumnName("reason");
 
             entity.HasOne(d => d.Employee).WithMany(p => p.Absences)
                 .HasForeignKey(d => d.EmployeeId)
@@ -283,6 +286,37 @@ public partial class AirportContext : DbContext
                 .HasColumnName("type");
         });
 
+        modelBuilder.Entity<Message>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("message_pk");
+
+            entity.ToTable("message", "airport");
+
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.EmployeeId).HasColumnName("employee_id");
+            entity.Property(e => e.Body)
+                .HasMaxLength(1000)
+                .HasColumnName("body");
+            entity.Property(e => e.SentAt)
+                .HasDefaultValueSql("now()")
+                .HasColumnType("timestamp without time zone")
+                .HasColumnName("sent_at");
+            entity.Property(e => e.IsSeen).HasColumnName("is_seen");
+            entity.Property(e => e.SeenByAdminId).HasColumnName("seen_by_admin_id");
+            entity.Property(e => e.SeenAt)
+                .HasColumnType("timestamp without time zone")
+                .HasColumnName("seen_at");
+
+            entity.HasOne(d => d.Employee).WithMany()
+                .HasForeignKey(d => d.EmployeeId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("message_employee_fk");
+
+            entity.HasOne<Employee>().WithMany()
+                .HasForeignKey(d => d.SeenByAdminId)
+                .HasConstraintName("message_seen_by_fk");
+        });
+
         modelBuilder.Entity<Position>(entity =>
         {
             entity.HasKey(e => e.Id).HasName("position_pk");
@@ -435,6 +469,7 @@ public partial class AirportContext : DbContext
                 .HasMaxLength(50)
                 .HasColumnName("response");
             entity.Property(e => e.ResponseDate).HasColumnName("response_date");
+            entity.Property(e => e.IsSeen).HasColumnName("is_seen");
 
             entity.HasOne(d => d.Employee).WithMany(p => p.WeekResponses)
                 .HasForeignKey(d => d.EmployeeId)

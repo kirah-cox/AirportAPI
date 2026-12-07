@@ -16,6 +16,7 @@ public partial class WeekResponse
     public string? Comments { get; set; }
 
     public DateOnly ResponseDate { get; set; }
+    public bool IsSeen { get; set; }
 
     public virtual Employee Employee { get; set; } = null!;
 

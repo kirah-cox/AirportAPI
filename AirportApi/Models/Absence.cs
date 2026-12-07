@@ -13,5 +13,7 @@ public partial class Absence
 
     public DateOnly EndDate { get; set; }
 
+    public string? Reason { get; set; }
+
     public virtual Employee Employee { get; set; } = null!;
 }
