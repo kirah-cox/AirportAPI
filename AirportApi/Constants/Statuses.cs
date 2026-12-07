@@ -20,3 +20,15 @@ public static class WeekRequestStatus
     public const string Pending = "pending"; 
     public const string Matched = "matched";
 }
+
+public static class WeekResponseStatus
+{
+    public const string Accepted = "accepted";
+    public const string Rejected = "rejected";
+}
+
+public static class ScheduleChangeType
+{
+    public const string Added = "added";
+    public const string Removed = "removed";
+}

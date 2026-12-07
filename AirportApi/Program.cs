@@ -29,6 +29,8 @@ builder.Services.AddDbContext<AirportContext>(options =>
 
 // App services: one instance per HTTP request (same lifetime as AirportContext).
 builder.Services.AddScoped<EmployeeService>();
+builder.Services.AddScoped<EmployeeScheduleService>();
+builder.Services.AddScoped<WeekReplyService>();
 
 builder.Services.AddControllers()
     // Scaffolded models link to each other (Employee -> Assignment -> Employee ...),
