@@ -16,14 +16,14 @@ public class AbsenceService(AirportContext db)
         {
             EmployeeId = employeeId,
             StartDate = request.StartDate,
-            EndDate = request.EndDate
-            // reason will go here when we update the entity
+            EndDate = request.EndDate,
+            Reason = request.Reason
         };
 
         db.Absences.Add(absence);
         await db.SaveChangesAsync();
 
-        return new AbsenceResponse(absence.Id, absence.StartDate, absence.EndDate);
+        return new AbsenceResponse(absence.Id, absence.StartDate, absence.EndDate, absence.Reason);
     }
 
     public async Task<List<AbsenceResponse>> GetForEmployeesAsync(int employeeId) => 
@@ -31,6 +31,6 @@ public class AbsenceService(AirportContext db)
             .AsNoTracking()
             .Where(a => a.EmployeeId == employeeId)
             .OrderBy(a => a.StartDate)
-            .Select(a => new AbsenceResponse(a.Id, a.StartDate, a.EndDate))
+            .Select(a => new AbsenceResponse(a.Id, a.StartDate, a.EndDate, a.Reason))
             .ToListAsync();
 }

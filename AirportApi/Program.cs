@@ -40,6 +40,9 @@ builder.Services.AddScoped<CertificationService>();
 builder.Services.AddScoped<LookupService>();
 builder.Services.AddScoped<AdminService>();
 builder.Services.AddScoped<WeekRequestService>();
+builder.Services.AddScoped<SessionService>();
+builder.Services.AddScoped<MessageService>();
+builder.Services.AddScoped<AdminReviewService>();
 
 var app = builder.Build();
 
