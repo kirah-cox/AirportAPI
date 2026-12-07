@@ -24,7 +24,7 @@ public static class WeekRequestStatus
 public static class WeekResponseStatus
 {
     public const string Accepted = "accepted";
-    public const string Rejected = "rejected";
+    public const string Rejected = "declined";
 }
 
 public static class ScheduleChangeType

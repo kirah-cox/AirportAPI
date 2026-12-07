@@ -15,7 +15,8 @@ public class LookoupsController(LookupService lookups) : ControllerBase
     [HttpGet("positions")]
     public async Task<ActionResult<List<PositionOption>>> GetPositions() =>
         await lookups.GetPositionsAsync();
-
+        
+    [HttpGet("days")]
     public async Task<ActionResult<List<DayOption>>> GetDays() =>
         await lookups.GetDaysAsync();
 

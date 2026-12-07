@@ -17,6 +17,8 @@ public class WeekReplyController(WeekReplyService replies, EmployeeService emplo
             return BadRequest($"{mondayDate} is not a Monday.");
         if (request.Response is not (WeekResponseStatus.Accepted or WeekResponseStatus.Rejected))
             return BadRequest($"Response must be \"{WeekResponseStatus.Accepted}\" or \"{WeekResponseStatus.Rejected}\".");
+        if (request.Response == WeekResponseStatus.Rejected && string.IsNullOrWhiteSpace(request.Comments))
+            return BadRequest("A comment is required when rejecting the week.");
         if (request.Comments?.Length > MaxCommentLength)
             return BadRequest($"Comments must be {MaxCommentLength} characters or fewer.");
         if (await employees.GetByIdAsync(employeeId) is null)
