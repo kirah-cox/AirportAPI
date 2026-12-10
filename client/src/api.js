@@ -23,3 +23,8 @@ export const sendJson = (path, method, body) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
+
+  export const sendForm = (path, method, formData) =>
+  request(path, { method, body: formData })
+
+  

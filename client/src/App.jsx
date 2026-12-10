@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import SessionPicker from './SessionPicker'
 import AbsencesPanel from './AbsencesPanel'
+import MessagesPanel from './MessagesPanel'
+import CertificationsPanel from './CertificationsPanel'
 
 export default function App() {
   const [person, setPerson] = useState(null)
@@ -12,9 +14,11 @@ export default function App() {
       {person && (
         <p>Signed in as {person.name} ({person.role}), id {person.id}</p>
       )}
-      {person && person.role === 'employee' && (
-        <AbsencesPanel key={person.id} employeeId={person.id} />
-      )}
+      <div key={person.id}>
+        <AbsencesPanel employeeId={person.id} />
+        <CertificationsPanel employeeId={person.id} />
+        <MessagesPanel employeeId={person.id} />
+      </div>
     </main>
   )
 }
