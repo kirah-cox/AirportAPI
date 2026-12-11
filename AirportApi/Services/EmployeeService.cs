@@ -12,7 +12,6 @@ public class EmployeeService(AirportContext db)
     public Task<Employee?> GetByIdAsync(int id) =>
         db.Employees.AsNoTracking().FirstOrDefaultAsync(e => e.Id == id);
 
-    // IDs of employees with an absence covering this date.
     public Task<List<int>> GetAbsentEmployeeIdsAsync(DateOnly date) =>
         db.Absences
             .Where(a => a.StartDate <= date && a.EndDate >= date)
@@ -20,14 +19,20 @@ public class EmployeeService(AirportContext db)
             .Distinct()
             .ToListAsync();
 
-    // IDs of regular employees from the template who hold a scheduled slot on this date.
-    public Task<List<int>> GetWorkingEmployeeIdsAsync(DateOnly date) =>
-        (
-            from ds in db.DatedSlots
-            join t in db.Templates
-                on new { ds.LocationId, ds.PositionId, ds.DayOfWeekId, ds.SeatNumber }
-                equals new { t.LocationId, t.PositionId, t.DayOfWeekId, t.SeatNumber }
-            where ds.WorkDate == date && t.RegularEmployeeId != null
-            select t.RegularEmployeeId!.Value
-        ).Distinct().ToListAsync();
+    public async Task<List<int>> GetWorkingEmployeeIdsAsync(DateOnly date, int? exceptDatedSlotId = null)
+    {
+        var rows = await db.Assignments
+            .AsNoTracking()
+            .Where(a => a.DatedSlot.WorkDate == date && a.DatedSlotId != exceptDatedSlotId)
+            .Select(a => new { a.DatedSlotId, a.EmployeeId, a.AssignmentDate, a.Id })
+            .ToListAsync();
+
+        return rows
+            .GroupBy(r => r.DatedSlotId)
+            .Select(g => g.OrderBy(r => r.AssignmentDate).ThenBy(r => r.Id).Last().EmployeeId)
+            .Where(id => id != null)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToList();
+    }
 }

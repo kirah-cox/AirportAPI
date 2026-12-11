@@ -1,5 +1,3 @@
-using Microsoft.EntityFrameworkCore.Metadata;
-
 namespace AirportApi;
 
 public static class CertificationStatus
@@ -11,13 +9,13 @@ public static class CertificationStatus
 
 public static class PublishedKind
 {
-    // TODO: confirm this matches what published.kind expects in the database.
     public const string Initial = "initial";
+    public const string Update = "update";
 }
 
 public static class WeekRequestStatus
 {
-    public const string Pending = "pending"; 
+    public const string Pending = "pending";
     public const string Matched = "matched";
 }
 
@@ -31,4 +29,15 @@ public static class ScheduleChangeType
 {
     public const string Added = "added";
     public const string Removed = "removed";
+}
+public static class AssignmentSource
+{
+    public const string Template = "template";
+    public const string Override = "override";
+}
+
+public static class WeekStatus
+{
+    public const string Unpublished = "unpublished";
+    public const string Published = "published";
 }

@@ -8,6 +8,15 @@ namespace AirportApi.Controllers;
 [Route("api/employees/{employeeId:int}/schedule")]
 public class EmployeeScheduleController(EmployeeScheduleService schedules, EmployeeService employees) : ControllerBase
 {
+    [HttpGet("weeks")]
+    public async Task<ActionResult<List<PublishedWeekSummary>>> GetWeeks(int employeeId)
+    {
+        if (await employees.GetByIdAsync(employeeId) is null)
+            return NotFound($"No employee with id {employeeId}.");
+
+        return Ok(await schedules.GetPublishedWeeksAsync(employeeId));
+    }
+
     [HttpGet("{mondayDate}")]
     public async Task<ActionResult<WeekScheduleResponse>> GetWeek(int employeeId, DateOnly mondayDate)
     {

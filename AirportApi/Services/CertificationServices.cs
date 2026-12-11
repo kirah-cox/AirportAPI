@@ -24,19 +24,29 @@ public class CertificationService(AirportContext db, IWebHostEnvironment env)
             .ToListAsync();
 
     public async Task<EmployeeCertificationResponse?> SubmitAsync(
-        int employeeId, int certificationId, DateOnly issueDate, IFormFile file)
+        int employeeId, int certificationId, DateOnly issueDate, IFormFile? file, string? documentPath = null)
     {
         var certification = await db.Certifications.FindAsync(certificationId);
         if (certification is null || !await db.Employees.AnyAsync(e => e.Id == employeeId))
             return null;
 
-        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
-        var relativePath = $"certifications/{Guid.NewGuid()}{extension}";
-        var fullPath = Path.Combine(env.ContentRootPath, "uploads", relativePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        string reference;
+        string? fullPath = null;
 
-        await using (var stream = File.Create(fullPath))
-            await file.CopyToAsync(stream);
+        if (file is null)
+        {
+            reference = documentPath!; 
+        }
+        else
+        {
+            var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+            reference = $"certifications/{Guid.NewGuid()}{extension}";
+            fullPath = Path.Combine(env.ContentRootPath, "uploads", reference);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+
+            await using (var stream = File.Create(fullPath))
+                await file.CopyToAsync(stream);
+        }
 
         var record = new EmployeeCertification
         {
@@ -44,7 +54,7 @@ public class CertificationService(AirportContext db, IWebHostEnvironment env)
             CertificationId = certificationId,
             IssueDate = issueDate,
             Status = CertificationStatus.Pending,
-            DocumentReference = relativePath
+            DocumentReference = reference
         };
 
         try
@@ -54,7 +64,8 @@ public class CertificationService(AirportContext db, IWebHostEnvironment env)
         }
         catch
         {
-            File.Delete(fullPath);   
+            if (fullPath is not null)
+                File.Delete(fullPath);
             throw;
         }
 

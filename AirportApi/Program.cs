@@ -45,6 +45,7 @@ builder.Services.AddScoped<WeekRequestService>();
 builder.Services.AddScoped<SessionService>();
 builder.Services.AddScoped<MessageService>();
 builder.Services.AddScoped<AdminReviewService>();
+builder.Services.AddScoped<QualificationService>();
 
 var app = builder.Build();
 

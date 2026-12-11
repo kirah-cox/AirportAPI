@@ -2,57 +2,91 @@ using AirportApi.Data;
 using AirportApi.Dtos;
 using AirportApi.Models;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace AirportApi.Services;
 
-public class AdminService(AirportContext db, EmployeeService employees)
+public class AdminService(AirportContext db, EmployeeService employees, QualificationService qualifications)
 {
-    public async Task<List<Template>> GetTemplateAsync()
-    {
-        return await db.Templates
-            .Include(t => t.Location)
-            .Include(t => t.Position)
-            .Include(t => t.DayOfWeek)
-            .Include(t => t.RegularEmployee)
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
+    public async Task<List<TemplateSlotResponse>> GetTemplateAsync() =>
+        await db.Templates
+            .AsNoTracking()
             .OrderBy(t => t.DayOfWeekId)
             .ThenBy(t => t.LocationId)
             .ThenBy(t => t.PositionId)
             .ThenBy(t => t.SeatNumber)
+            .Select(t => new TemplateSlotResponse(
+                t.Id, t.DayOfWeekId, t.DayOfWeek.Name,
+                t.LocationId, t.Location.Code, t.PositionId, t.Position.Title,
+                t.SeatNumber, t.RegularEmployeeId,
+                t.RegularEmployee != null ? t.RegularEmployee.Name : null))
             .ToListAsync();
-    }
-
-    public async Task<Template?> UpdateTemplateAsync(int locationId, int positionId, int dayOfWeekId, int seatNumber, int? regularEmployeeId)
+    public async Task<TemplateSlotResponse> SetRegularAsync(int templateId, int? employeeId)
     {
-        var template = await db.Templates.FirstOrDefaultAsync(t =>
-            t.LocationId == locationId &&
-            t.PositionId == positionId &&
-            t.DayOfWeekId == dayOfWeekId &&
-            t.SeatNumber == seatNumber);
+        var slot = await db.Templates.FirstOrDefaultAsync(t => t.Id == templateId)
+            ?? throw new KeyNotFoundException($"No template slot with id {templateId}.");
 
-        if (template is null)
-            return null;
-
-        if (regularEmployeeId is not null &&
-            !await db.Employees.AnyAsync(e => e.Id == regularEmployeeId))
+        if (employeeId is int id)
         {
-            throw new ArgumentException($"Employee {regularEmployeeId} does not exist.");
+            if (!await db.Employees.AnyAsync(e => e.Id == id))
+                throw new KeyNotFoundException($"No employee with id {id}.");
+
+            if (await db.Templates.AnyAsync(t => t.Id != slot.Id && t.DayOfWeekId == slot.DayOfWeekId && t.RegularEmployeeId == id))
+                throw new InvalidOperationException("The employee is already the regular for another slot on this day.");
+
+            await qualifications.EnsureQualifiedAsync("C4", id, slot.PositionId, Today);
         }
 
-        template.RegularEmployeeId = regularEmployeeId;
-
+        slot.RegularEmployeeId = employeeId;
         await db.SaveChangesAsync();
-        return template;
+
+        return (await GetTemplateAsync()).First(t => t.TemplateId == templateId);
     }
 
-    public async Task<Week> CreateWeekFromTemplateAsync(DateOnly mondayDate)
+    public async Task<List<WeekSummaryResponse>> GetWeeksAsync()
+    {
+        var weeks = await db.Weeks
+            .AsNoTracking()
+            .OrderBy(w => w.MondayDate)
+            .Select(w => new
+            {
+                w.Id,
+                w.MondayDate,
+                LastPublishedAt = w.Publisheds.Max(p => (DateTime?)p.PublishedAt)
+            })
+            .ToListAsync();
+
+        var drafts = await db.Assignments
+            .AsNoTracking()
+            .Where(a => a.PublishedId == null)
+            .Select(a => new { a.DatedSlot.WeekId, a.DatedSlotId })
+            .Distinct()
+            .ToListAsync();
+
+        return weeks.Select(w => new WeekSummaryResponse(
+            w.Id, w.MondayDate,
+            w.LastPublishedAt is null ? WeekStatus.Unpublished : WeekStatus.Published,
+            w.LastPublishedAt,
+            drafts.Count(d => d.WeekId == w.Id))).ToList();
+    }
+
+    public async Task<CreatedWeekResponse> CreateWeekFromTemplateAsync(DateOnly mondayDate, int adminId)
     {
         if (mondayDate.DayOfWeek != System.DayOfWeek.Monday)
-            throw new ArgumentException($"{mondayDate} is not a Monday.");
+            throw new ArgumentException($"{mondayDate:yyyy-MM-dd} is not a Monday.");
 
-        await using var transaction = await db.Database.BeginTransactionAsync();
+        await using var transaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync()
+            : null;
 
         var week = await db.Weeks.FirstOrDefaultAsync(w => w.MondayDate == mondayDate);
+        if (week is not null && await db.DatedSlots.AnyAsync(ds => ds.WeekId == week.Id))
+            throw new InvalidOperationException($"The week of {mondayDate:yyyy-MM-dd} already exists.");
+
+        var templates = await db.Templates.AsNoTracking().OrderBy(t => t.Id).ToListAsync();
+        if (templates.Count == 0)
+            throw new InvalidOperationException("The template is empty.");
+
         if (week is null)
         {
             week = new Week { MondayDate = mondayDate };
@@ -60,21 +94,54 @@ public class AdminService(AirportContext db, EmployeeService employees)
             await db.SaveChangesAsync();
         }
 
-        await CallProcedureAsync(db, $"CALL airport.gen_schedule_from_template({mondayDate})");
+        var slots = templates.Select(t => new DatedSlot
+        {
+            WeekId = week.Id,
+            LocationId = t.LocationId,
+            PositionId = t.PositionId,
+            DayOfWeekId = t.DayOfWeekId,
+            SeatNumber = t.SeatNumber,
+            WorkDate = mondayDate.AddDays(t.DayOfWeekId - 1)
+        }).ToList();
+        db.DatedSlots.AddRange(slots);
+        await db.SaveChangesAsync();
 
-        await transaction.CommitAsync();
-        return week;
+        var now = DateTime.Now;
+        var unfilled = 0;
+        for (var i = 0; i < slots.Count; i++)
+        {
+            var regular = templates[i].RegularEmployeeId;
+            var qualified = regular is int id && await qualifications.IsQualifiedAsync(id, slots[i].PositionId, slots[i].WorkDate);
+            if (!qualified)
+                unfilled++;
+
+            db.Assignments.Add(new Assignment
+            {
+                DatedSlotId = slots[i].Id,
+                EmployeeId = qualified ? regular : null,
+                AdminId = adminId,
+                Source = AssignmentSource.Template,
+                AssignmentDate = now
+            });
+        }
+        await db.SaveChangesAsync();
+
+        if (transaction is not null)
+            await transaction.CommitAsync();
+
+        return new CreatedWeekResponse(week.Id, mondayDate, slots.Count, unfilled);
     }
-
-    public async Task<List<ScheduleSlotResponse>> GetScheduleForWeekAsync(DateOnly mondayDate)
+    public async Task<AdminWeekScheduleResponse> GetScheduleForWeekAsync(DateOnly mondayDate, int? publishedId = null)
     {
-        var week = await db.Weeks.FirstOrDefaultAsync(w => w.MondayDate == mondayDate);
-        if (week is null)
-            throw new ArgumentException($"No week found for {mondayDate}.");
+        var week = await db.Weeks.AsNoTracking().FirstOrDefaultAsync(w => w.MondayDate == mondayDate)
+            ?? throw new KeyNotFoundException($"No week found for {mondayDate:yyyy-MM-dd}.");
 
-        var sunday = mondayDate.AddDays(6);
+        var publications = await GetPublicationsForWeekAsync(week.Id);
+        if (publishedId is not null && publications.All(p => p.Id != publishedId))
+            throw new KeyNotFoundException($"Publication {publishedId} does not belong to the week of {mondayDate:yyyy-MM-dd}.");
 
         var slots = await db.DatedSlots
+            .AsNoTracking()
             .Include(ds => ds.Location)
             .Include(ds => ds.Position)
             .Include(ds => ds.DayOfWeek)
@@ -85,46 +152,82 @@ public class AdminService(AirportContext db, EmployeeService employees)
             .ThenBy(ds => ds.SeatNumber)
             .ToListAsync();
 
+        var assignments = await db.Assignments
+            .AsNoTracking()
+            .Include(a => a.Employee)
+            .Include(a => a.ReplacedEmployee)
+            .Where(a => a.DatedSlot.WeekId == week.Id
+                && (publishedId == null || (a.PublishedId != null && a.PublishedId <= publishedId)))
+            .ToListAsync();
+
         var regulars = await db.Templates
+            .AsNoTracking()
             .Include(t => t.RegularEmployee)
-            .Where(t => t.RegularEmployeeId != null)
             .ToDictionaryAsync(t => (t.LocationId, t.PositionId, t.DayOfWeekId, t.SeatNumber));
 
+        var sunday = mondayDate.AddDays(6);
         var absences = await db.Absences
+            .AsNoTracking()
             .Where(a => a.StartDate <= sunday && a.EndDate >= mondayDate)
             .ToListAsync();
 
-        return slots.Select(ds =>
+        var rows = slots.Select(ds =>
         {
-            regulars.TryGetValue((ds.LocationId, ds.PositionId, ds.DayOfWeekId, ds.SeatNumber), out var template);
-            var employee = template?.RegularEmployee;
+            var current = Latest(assignments.Where(a => a.DatedSlotId == ds.Id));
 
-            var isAbsent = employee is not null && absences.Any(a =>
-                a.EmployeeId == employee.Id &&
-                a.StartDate <= ds.WorkDate &&
-                a.EndDate >= ds.WorkDate);
+            Employee? employee;
+            Employee? replaced = null;
+            var source = AssignmentSource.Template;
+            bool unpublished;
 
-            return new ScheduleSlotResponse(
-                ds.Id,
-                ds.WorkDate,
-                ds.DayOfWeekId,
-                ds.DayOfWeek.Name,
-                ds.LocationId,
-                ds.Location.Code,
-                ds.PositionId,
-                ds.Position.Title,
-                ds.SeatNumber,
-                employee?.Id,
-                employee?.Name,
-                isAbsent);
+            if (current is not null)
+            {
+                employee = current.Employee;
+                replaced = current.ReplacedEmployee;
+                source = current.Source;
+                unpublished = current.PublishedId == null;
+            }
+            else
+            {
+                regulars.TryGetValue((ds.LocationId, ds.PositionId, ds.DayOfWeekId, ds.SeatNumber), out var template);
+                employee = publishedId == null ? template?.RegularEmployee : null;
+                unpublished = publishedId == null;
+            }
+
+            var absent = employee is not null && absences.Any(a =>
+                a.EmployeeId == employee.Id && a.StartDate <= ds.WorkDate && a.EndDate >= ds.WorkDate);
+
+            return new WeekSlotResponse(
+                ds.Id, ds.WorkDate, ds.DayOfWeekId, ds.DayOfWeek.Name,
+                ds.LocationId, ds.Location.Code, ds.PositionId, ds.Position.Title, ds.SeatNumber,
+                employee?.Id, employee?.Name,
+                source, replaced?.Id, replaced?.Name,
+                employee is null, absent, unpublished);
         }).ToList();
+
+        return new AdminWeekScheduleResponse(
+            week.Id, week.MondayDate,
+            publications.Count == 0 ? WeekStatus.Unpublished : WeekStatus.Published,
+            publications.FirstOrDefault()?.PublishedAt,
+            publications.LastOrDefault()?.PublishedAt,
+            rows.Count(r => r.Unpublished),
+            rows.Count(r => r.Unfilled),
+            rows.Count(r => r.EmployeeAbsent),
+            publications,
+            rows);
+    }
+    public async Task<List<PublicationResponse>> GetPublicationsAsync(DateOnly mondayDate)
+    {
+        var week = await db.Weeks.AsNoTracking().FirstOrDefaultAsync(w => w.MondayDate == mondayDate)
+            ?? throw new KeyNotFoundException($"No week found for {mondayDate:yyyy-MM-dd}.");
+
+        return await GetPublicationsForWeekAsync(week.Id);
     }
 
-    public async Task<List<EmployeeOption>?> GetReplacementOptionsAsync(int datedSlotId)
+    public async Task<List<EmployeeOption>> GetReplacementOptionsAsync(int datedSlotId)
     {
-        var slot = await db.DatedSlots.FirstOrDefaultAsync(ds => ds.Id == datedSlotId);
-        if (slot is null)
-            return null;
+        var slot = await db.DatedSlots.AsNoTracking().FirstOrDefaultAsync(ds => ds.Id == datedSlotId)
+            ?? throw new KeyNotFoundException($"No dated slot with id {datedSlotId}.");
 
         var qualifiedIds = await db.Database
             .SqlQuery<int>($"""
@@ -137,107 +240,167 @@ public class AdminService(AirportContext db, EmployeeService employees)
         var absentIds = await employees.GetAbsentEmployeeIdsAsync(slot.WorkDate);
         var workingIds = await employees.GetWorkingEmployeeIdsAsync(slot.WorkDate);
 
-        var availableIds = qualifiedIds
-            .Except(absentIds)
-            .Except(workingIds)
-            .ToList();
+        var availableIds = qualifiedIds.Except(absentIds).Except(workingIds).ToList();
 
         return await db.Employees
+            .AsNoTracking()
             .Where(e => availableIds.Contains(e.Id))
             .OrderBy(e => e.Name)
             .Select(e => new EmployeeOption(e.Id, e.Name))
             .ToListAsync();
     }
 
-    public async Task<Published> PublishWeekAsync(DateOnly mondayDate, int adminId, List<AbsenceFill> fills)
+    public async Task<AdminWeekScheduleResponse> OverrideAsync(int datedSlotId, int adminId, int? employeeId)
     {
-        var schedule = await GetScheduleForWeekAsync(mondayDate);
-        if (schedule.Count == 0)
-            throw new InvalidOperationException($"No schedule exists for the week of {mondayDate}.");
+        var slot = await db.DatedSlots
+            .Include(ds => ds.Week)
+            .FirstOrDefaultAsync(ds => ds.Id == datedSlotId)
+            ?? throw new KeyNotFoundException($"No dated slot with id {datedSlotId}.");
 
-        var week = await db.Weeks.FirstAsync(w => w.MondayDate == mondayDate);
+        await AddOverrideAsync(slot, adminId, employeeId);
 
-        if (await db.Publisheds.AnyAsync(p => p.WeekId == week.Id))
-            throw new InvalidOperationException($"The week of {mondayDate} has already been published.");
+        return await GetScheduleForWeekAsync(slot.Week.MondayDate);
+    }
+    public async Task<PublishResultResponse> PublishWeekAsync(DateOnly mondayDate, int adminId, List<AbsenceFill>? fills = null)
+    {
+        await using var transaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync()
+            : null;
 
-        if (fills.GroupBy(f => (f.WorkDate, f.ReplacedEmployeeId)).Any(g => g.Count() > 1))
-            throw new ArgumentException("Each absent employee can only be replaced once per day.");
+        var week = await db.Weeks.FirstOrDefaultAsync(w => w.MondayDate == mondayDate)
+            ?? throw new KeyNotFoundException($"No week found for {mondayDate:yyyy-MM-dd}.");
 
-        var absentSlots = schedule.Where(s => s.RegularEmployeeAbsent).ToList();
+        if (!await db.DatedSlots.AnyAsync(ds => ds.WeekId == week.Id))
+            throw new InvalidOperationException($"No schedule exists for the week of {mondayDate:yyyy-MM-dd}.");
 
-        var unfilled = absentSlots
-            .Where(s => !fills.Any(f => f.WorkDate == s.WorkDate && f.ReplacedEmployeeId == s.RegularEmployeeId))
-            .ToList();
-        if (unfilled.Count > 0)
+        await EnsureAssignmentsAsync(week.Id, adminId);
+
+        foreach (var fill in fills ?? new List<AbsenceFill>())
         {
-            var list = string.Join(", ", unfilled.Select(s =>
-                $"{s.RegularEmployeeName} on {s.WorkDate} ({s.LocationCode} {s.PositionTitle} seat {s.SeatNumber})"));
-            throw new InvalidOperationException($"These absences still need a replacement: {list}.");
+            var daySlots = await db.DatedSlots
+                .Where(ds => ds.WeekId == week.Id && ds.WorkDate == fill.WorkDate)
+                .ToListAsync();
+
+            DatedSlot? target = null;
+            foreach (var ds in daySlots)
+            {
+                var holder = Latest(await db.Assignments.Where(a => a.DatedSlotId == ds.Id).ToListAsync());
+                if (holder?.EmployeeId == fill.ReplacedEmployeeId)
+                {
+                    target = ds;
+                    break;
+                }
+            }
+
+            if (target is null)
+                throw new ArgumentException($"Employee {fill.ReplacedEmployeeId} holds no slot on {fill.WorkDate:yyyy-MM-dd}.");
+
+            await AddOverrideAsync(target, adminId, fill.NewEmployeeId);
         }
 
-        var assignedThisPublish = new HashSet<(DateOnly, int)>();
-        foreach (var fill in fills)
-        {
-            var slot = absentSlots.FirstOrDefault(s =>
-                s.WorkDate == fill.WorkDate && s.RegularEmployeeId == fill.ReplacedEmployeeId)
-                ?? throw new ArgumentException(
-                    $"Employee {fill.ReplacedEmployeeId} is not absent from a slot on {fill.WorkDate}.");
+        var drafts = await db.Assignments
+            .Where(a => a.DatedSlot.WeekId == week.Id && a.PublishedId == null)
+            .ToListAsync();
 
-            if (!await db.Employees.AnyAsync(e => e.Id == fill.NewEmployeeId))
-                throw new ArgumentException($"Employee {fill.NewEmployeeId} does not exist.");
-
-            var isQualified = await db.Database
-                .SqlQuery<bool>($"""
-                    SELECT airport.is_qualified({fill.NewEmployeeId}, {slot.PositionId}, {fill.WorkDate}) AS "Value"
-                    """)
-                .SingleAsync();
-            if (!isQualified)
-                throw new ArgumentException(
-                    $"Employee {fill.NewEmployeeId} is not qualified for {slot.PositionTitle} on {fill.WorkDate}.");
-
-            if ((await employees.GetAbsentEmployeeIdsAsync(fill.WorkDate)).Contains(fill.NewEmployeeId))
-                throw new ArgumentException($"Employee {fill.NewEmployeeId} is absent on {fill.WorkDate}.");
-
-            if ((await employees.GetWorkingEmployeeIdsAsync(fill.WorkDate)).Contains(fill.NewEmployeeId)
-                || !assignedThisPublish.Add((fill.WorkDate, fill.NewEmployeeId)))
-                throw new ArgumentException($"Employee {fill.NewEmployeeId} is already working on {fill.WorkDate}.");
-        }
-
-        await using var transaction = await db.Database.BeginTransactionAsync();
+        var firstPublish = !await db.Publisheds.AnyAsync(p => p.WeekId == week.Id);
+        if (!firstPublish && drafts.Count == 0)
+            throw new InvalidOperationException($"The week of {mondayDate:yyyy-MM-dd} has no unpublished changes.");
 
         var published = new Published
         {
             WeekId = week.Id,
             AdminId = adminId,
-            Kind = PublishedKind.Initial,
+            Kind = firstPublish ? PublishedKind.Initial : PublishedKind.Update,
+            PublishedAt = DateTime.Now
         };
         db.Publisheds.Add(published);
         await db.SaveChangesAsync();
 
-        await CallProcedureAsync(db,
-            $"CALL airport.gen_assignments_from_template({mondayDate}, {adminId})");
+        foreach (var draft in drafts)
+            draft.PublishedId = published.Id;
+        await db.SaveChangesAsync();
 
-        foreach (var fill in fills)
-        {
-            await CallProcedureAsync(db, $"""
-                CALL airport.gen_assignments_from_template(
-                    {mondayDate}, {adminId}, {fill.ReplacedEmployeeId}, {fill.NewEmployeeId}, {fill.WorkDate})
-                """);
-        }
+        if (transaction is not null)
+            await transaction.CommitAsync();
 
-        await transaction.CommitAsync();
-        return published;
+        return new PublishResultResponse(published.Id, week.Id, published.Kind, published.PublishedAt, drafts.Count);
     }
 
-    private static async Task CallProcedureAsync(AirportContext db, FormattableString sql)
+    // ---- Helpers ----
+
+    private async Task AddOverrideAsync(DatedSlot slot, int adminId, int? employeeId)
     {
-        try
+        await EnsureAssignmentsAsync(slot.WeekId, adminId);
+
+        var current = Latest(await db.Assignments.Where(a => a.DatedSlotId == slot.Id).ToListAsync());
+        if (current?.EmployeeId == employeeId)
+            throw new InvalidOperationException(employeeId is null
+                ? "The slot is already unfilled."
+                : $"Employee {employeeId} already holds this slot.");
+
+        if (employeeId is int id)
         {
-            await db.Database.ExecuteSqlAsync(sql);
+            if (!await db.Employees.AnyAsync(e => e.Id == id))
+                throw new KeyNotFoundException($"No employee with id {id}.");
+
+            await qualifications.EnsureQualifiedAsync("C5", id, slot.PositionId, slot.WorkDate);
+
+            if ((await employees.GetAbsentEmployeeIdsAsync(slot.WorkDate)).Contains(id))
+                throw new InvalidOperationException($"Employee {id} has an absence on {slot.WorkDate:yyyy-MM-dd}.");
+
+            if ((await employees.GetWorkingEmployeeIdsAsync(slot.WorkDate, slot.Id)).Contains(id))
+                throw new InvalidOperationException($"Employee {id} already works another slot on {slot.WorkDate:yyyy-MM-dd}.");
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.RaiseException)
+        db.Assignments.Add(new Assignment
         {
-            throw new InvalidOperationException(ex.MessageText, ex);
-        }
+            DatedSlotId = slot.Id,
+            EmployeeId = employeeId,
+            ReplacedEmployeeId = current?.EmployeeId,
+            AdminId = adminId,
+            Source = AssignmentSource.Override,
+            AssignmentDate = DateTime.Now
+        });
+        await db.SaveChangesAsync();
     }
+    private async Task EnsureAssignmentsAsync(int weekId, int adminId)
+    {
+        var missing = await db.DatedSlots
+            .Where(ds => ds.WeekId == weekId && !ds.Assignments.Any())
+            .ToListAsync();
+        if (missing.Count == 0)
+            return;
+
+        var regulars = await db.Templates
+            .AsNoTracking()
+            .ToDictionaryAsync(t => (t.LocationId, t.PositionId, t.DayOfWeekId, t.SeatNumber), t => t.RegularEmployeeId);
+
+        var now = DateTime.Now;
+        foreach (var ds in missing)
+        {
+            regulars.TryGetValue((ds.LocationId, ds.PositionId, ds.DayOfWeekId, ds.SeatNumber), out var regular);
+            var qualified = regular is int id && await qualifications.IsQualifiedAsync(id, ds.PositionId, ds.WorkDate);
+
+            db.Assignments.Add(new Assignment
+            {
+                DatedSlotId = ds.Id,
+                EmployeeId = qualified ? regular : null,
+                AdminId = adminId,
+                Source = AssignmentSource.Template,
+                AssignmentDate = now
+            });
+        }
+        await db.SaveChangesAsync();
+    }
+
+    private Task<List<PublicationResponse>> GetPublicationsForWeekAsync(int weekId) =>
+        db.Publisheds
+            .AsNoTracking()
+            .Where(p => p.WeekId == weekId)
+            .OrderBy(p => p.PublishedAt)
+            .ThenBy(p => p.Id)
+            .Select(p => new PublicationResponse(p.Id, p.Kind, p.PublishedAt, p.Admin.Name, p.Assignments.Count))
+            .ToListAsync();
+
+    private static Assignment? Latest(IEnumerable<Assignment> rows) =>
+        rows.OrderBy(a => a.AssignmentDate).ThenBy(a => a.Id).LastOrDefault();
 }

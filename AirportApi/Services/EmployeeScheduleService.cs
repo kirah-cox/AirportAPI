@@ -15,6 +15,42 @@ public class EmployeeScheduleService(AirportContext db)
             .ThenByDescending(p => p.Id)
             .FirstOrDefaultAsync();
 
+    public async Task<List<PublishedWeekSummary>> GetPublishedWeeksAsync(int employeeId)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+
+        var weeks = await db.Weeks
+            .AsNoTracking()
+            .Where(w => w.Publisheds.Any())
+            .OrderBy(w => w.MondayDate)
+            .Select(w => new
+            {
+                w.MondayDate,
+                LastPublishedAt = w.Publisheds.Max(p => p.PublishedAt),
+                LatestId = w.Publisheds
+                    .OrderByDescending(p => p.PublishedAt)
+                    .ThenByDescending(p => p.Id)
+                    .Select(p => p.Id)
+                    .First()
+            })
+            .ToListAsync();
+
+        var replies = (await db.WeekResponses
+                .AsNoTracking()
+                .Where(r => r.EmployeeId == employeeId)
+                .Select(r => new { r.PublishedId, r.Response })
+                .ToListAsync())
+            .GroupBy(r => r.PublishedId)
+            .ToDictionary(g => g.Key, g => g.Last().Response);
+
+        var upcoming = weeks.FirstOrDefault(w => w.MondayDate.AddDays(6) >= today)?.MondayDate;
+
+        return weeks.Select(w => new PublishedWeekSummary(
+            w.MondayDate,
+            w.LastPublishedAt,
+            w.MondayDate == upcoming,
+            replies.TryGetValue(w.LatestId, out var response) ? response : null)).ToList();
+    }
     public async Task<WeekScheduleResponse?> GetWeekAsync(int employeeId, DateOnly mondayDate)
     {
         var published = await GetLatestPublishedAsync(mondayDate);
@@ -35,7 +71,8 @@ public class EmployeeScheduleService(AirportContext db)
             .Select(a => new ShiftResponse(
                 a.DatedSlot.Id, a.DatedSlot.WorkDate, a.DatedSlot.DayOfWeek.Name,
                 a.DatedSlot.Location.Code, a.DatedSlot.Location.Type,
-                a.DatedSlot.Position.Title, a.DatedSlot.SeatNumber))
+                a.DatedSlot.Position.Title, a.DatedSlot.SeatNumber,
+                a.Source == AssignmentSource.Override || a.Published!.Kind == PublishedKind.Update)) 
             .ToListAsync();
 
         var reply = await db.WeekResponses
@@ -46,7 +83,6 @@ public class EmployeeScheduleService(AirportContext db)
             employeeId, mondayDate, published.Id, published.PublishedAt,
             reply?.Response, reply?.Comments, shifts);
     }
-
     public async Task<List<ScheduleChangeResponse>> GetChangesSinceAsync(int employeeId, DateOnly since)
     {
         var sinceTime = since.ToDateTime(TimeOnly.MinValue);
@@ -65,7 +101,8 @@ public class EmployeeScheduleService(AirportContext db)
                 new ShiftResponse(
                     a.DatedSlot.Id, a.DatedSlot.WorkDate, a.DatedSlot.DayOfWeek.Name,
                     a.DatedSlot.Location.Code, a.DatedSlot.Location.Type,
-                    a.DatedSlot.Position.Title, a.DatedSlot.SeatNumber)))
+                    a.DatedSlot.Position.Title, a.DatedSlot.SeatNumber,
+                    a.Source == AssignmentSource.Override || a.Published.Kind == PublishedKind.Update))) 
             .ToListAsync();
     }
 }
