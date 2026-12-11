@@ -3,7 +3,7 @@ namespace AirportApi.Dtos;
 public record ShiftResponse(
     int DatedSlotId, DateOnly WorkDate, string DayOfWeek,
     string LocationCode, string LocationType,
-    string PositionTitle, int SeatNumber
+    string PositionTitle, int SeatNumber, bool Changed 
 );
 
 public record WeekScheduleResponse(
@@ -14,6 +14,7 @@ public record WeekScheduleResponse(
 public record ScheduleChangeResponse(
     string ChangeType, DateTime PublishedAt, int PublishedId, ShiftResponse Shift
 );
+public record PublishedWeekSummary(DateOnly MondayDate, DateTime LastPublishedAt, bool Upcoming, string? Response);
 
 public record WeekReplyRequest(string Response, string? Comments);
 

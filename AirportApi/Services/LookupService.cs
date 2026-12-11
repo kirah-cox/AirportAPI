@@ -50,4 +50,29 @@ public class LookupService(AirportContext db)
             .ToListAsync();
 
     }
+
+    public async Task<List<SeatAvailability>> GetSeatsAsync() =>
+        await db.Templates
+            .AsNoTracking()
+            .OrderBy(t => t.DayOfWeekId).ThenBy(t => t.LocationId).ThenBy(t => t.PositionId).ThenBy(t => t.SeatNumber)
+            .Select(t => new SeatAvailability(t.DayOfWeekId, t.LocationId, t.PositionId, t.SeatNumber, t.RegularEmployeeId))
+            .ToListAsync();
+
+    public async Task<List<EmployeeOption>> GetQualifiedEmployeesAsync(int positionId, DateOnly date)
+    {
+        var ids = await db.Database
+            .SqlQuery<int>($"""
+                SELECT e.id AS "Value"
+                FROM airport.employee e
+                WHERE airport.is_qualified(e.id, {positionId}, {date})
+                """)
+            .ToListAsync();
+
+        return await db.Employees
+            .AsNoTracking()
+            .Where(e => ids.Contains(e.Id))
+            .OrderBy(e => e.Name)
+            .Select(e => new EmployeeOption(e.Id, e.Name))
+            .ToListAsync();
+    }
 }

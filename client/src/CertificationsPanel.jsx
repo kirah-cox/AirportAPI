@@ -1,67 +1,52 @@
 import { useEffect, useState } from 'react'
 import { getJson, sendForm } from './api'
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024 // same limit the API enforces
+const ALLOWED = ['.pdf', '.png', '.jpg', '.jpeg'] // same types the API accepts
+const MAX_PATH = 500 // document_reference is varchar(500)
 
-// Match these words to your Constants/Statuses.cs. Anything unrecognized shows as pending.
-function statusText(c) {
-  if (c.status === 'approved')
-    return c.expirationDate ? `Approved, expires ${c.expirationDate}` : 'Approved'
-  if (c.status === 'rejected') return 'Rejected'
-  return 'Pending review'
-}
-
-export default function CertificationsPanel({ employeeId }) {
+// E2: submit a training certification. No upload: the employee gives the document's file path.
+// An admin approves it (AD1), which sets the expiration date.
+export default function CertificationsPanel({ employeeId, onSubmitted }) {
   const [types, setTypes] = useState([])
-  const [certs, setCerts] = useState([])
   const [certificationId, setCertificationId] = useState('')
   const [issueDate, setIssueDate] = useState('')
-  const [file, setFile] = useState(null)
+  const [documentPath, setDocumentPath] = useState('')
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
 
   const today = new Date().toLocaleDateString('en-CA') // YYYY-MM-DD, in local time
-
-  async function load() {
-    try {
-      setCerts(await getJson(`/api/employees/${employeeId}/certifications`))
-    } catch (e) {
-      setError(e.message)
-    }
-  }
 
   // The dropdown options only need loading once
   useEffect(() => {
     getJson('/api/certifications').then(setTypes).catch((e) => setError(e.message))
   }, [])
 
-  useEffect(() => {
-    load()
-  }, [employeeId])
-
   async function handleSubmit(event) {
     event.preventDefault()
     setError('')
+    setNotice('')
 
-    if (file.size > MAX_FILE_BYTES) {
-      setError('File must be 5 MB or smaller.')
+    const path = documentPath.trim()
+    if (!ALLOWED.some((ext) => path.toLowerCase().endsWith(ext))) {
+      setError('The file path must end in .pdf, .png, .jpg or .jpeg.')
       return
     }
 
-    const form = event.currentTarget // grab it now; it isn't available after an await
+    // Still sent as a form, so the same endpoint can accept a real upload later
     const formData = new FormData()
     formData.append('certificationId', certificationId)
     formData.append('issueDate', issueDate)
-    formData.append('file', file)
+    formData.append('documentPath', path)
 
     setSaving(true)
     try {
       await sendForm(`/api/employees/${employeeId}/certifications`, 'POST', formData)
-      form.reset() // clears the file box, which React can't control
       setCertificationId('')
       setIssueDate('')
-      setFile(null)
-      await load()
+      setDocumentPath('')
+      setNotice('Submitted. It is pending until an admin reviews it.')
+      onSubmitted?.()
     } catch (e) {
       setError(e.message)
     } finally {
@@ -70,62 +55,41 @@ export default function CertificationsPanel({ employeeId }) {
   }
 
   return (
-    <section>
-      <h2>Certifications</h2>
+    <form className="card" onSubmit={handleSubmit}>
+      <h3>Submit a training certification</h3>
+      <label>
+        Certification
+        <select value={certificationId} onChange={(e) => setCertificationId(e.target.value)} required>
+          <option value="">choose…</option>
+          {types.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Issue date
+        <input type="date" max={today} value={issueDate} onChange={(e) => setIssueDate(e.target.value)} required />
+      </label>
+      <label>
+        Document file path
+        <input
+          type="text"
+          maxLength={MAX_PATH}
+          placeholder="C:\Certificates\evacuation_safety.pdf"
+          value={documentPath}
+          onChange={(e) => setDocumentPath(e.target.value)}
+          required
+        />
+      </label>
+      <p className="small muted">PDF, PNG or JPG. The expiration date is set when an admin approves.</p>
+      <button type="submit" className="wide" disabled={saving || !certificationId || !issueDate || !documentPath.trim()}>
+        {saving ? 'Submitting…' : 'Submit for review'}
+      </button>
 
-      {certs.length === 0 ? (
-        <p>No certifications submitted.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Certification</th>
-              <th>Issued</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {certs.map((c) => (
-              <tr key={c.id}>
-                <td>{c.certificationName}</td>
-                <td>{c.issueDate}</td>
-                <td>{statusText(c)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      <h3>Submit a certification</h3>
-      <form onSubmit={handleSubmit}>
-        <label>
-          Type{' '}
-          <select value={certificationId} onChange={(e) => setCertificationId(e.target.value)} required>
-            <option value="">choose…</option>
-            {types.map((t) => (
-              <option key={t.id} value={t.id}>{t.name}</option>
-            ))}
-          </select>
-        </label>{' '}
-        <label>
-          Issued{' '}
-          <input type="date" max={today} value={issueDate} onChange={(e) => setIssueDate(e.target.value)} required />
-        </label>{' '}
-        <label>
-          Document{' '}
-          <input
-            type="file"
-            accept=".pdf,.png,.jpg,.jpeg"
-            onChange={(e) => setFile(e.target.files[0] ?? null)}
-            required
-          />
-        </label>{' '}
-        <button type="submit" disabled={saving || !certificationId || !issueDate || !file}>
-          {saving ? 'Uploading…' : 'Submit certification'}
-        </button>
-      </form>
-
-      {error && <p style={{ color: 'crimson' }}>{error}</p>}
-    </section>
+      {notice && <p className="msg ok">{notice}</p>}
+      {error && <p className="msg error">{error}</p>}
+    </form>
   )
 }

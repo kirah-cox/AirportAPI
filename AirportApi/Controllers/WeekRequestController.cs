@@ -7,8 +7,7 @@ namespace AirportApi.Controllers;
 
 [ApiController]
 [Route("api/employees/{employeeId:int}/week-request")]
-
-public class WeekRequestController(WeekRequestService weekRequest, EmployeeService employees):ControllerBase
+public class WeekRequestController(WeekRequestService weekRequest, EmployeeService employees) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<WeekRequestResponse>> Get(int employeeId)
@@ -24,10 +23,18 @@ public class WeekRequestController(WeekRequestService weekRequest, EmployeeServi
     {
         if (await employees.GetByIdAsync(employeeId) is null)
             return NotFound($"No employee with id {employeeId}.");
-        var error = await weekRequest.SaveAsync(employeeId, input);
-        if (error is not null)
-            return BadRequest(error);
-        
+
+        try
+        {
+            var error = await weekRequest.SaveAsync(employeeId, input);
+            if (error is not null)
+                return BadRequest(error);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(ex.Message);
+        }
+
         return Ok(await weekRequest.GetForEmployeeAsync(employeeId));
     }
 }

@@ -10,4 +10,5 @@ public class CertificationSubmission
     public int CertificationId {get;set;}
     public DateOnly IssueDate {get; set;}
     public IFormFile? File {get; set;}
-}
+    public string? DocumentPath {get; set;}
+};

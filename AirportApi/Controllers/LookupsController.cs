@@ -15,7 +15,8 @@ public class LookoupsController(LookupService lookups) : ControllerBase
     [HttpGet("positions")]
     public async Task<ActionResult<List<PositionOption>>> GetPositions() =>
         await lookups.GetPositionsAsync();
-
+        
+    [HttpGet("days")]
     public async Task<ActionResult<List<DayOption>>> GetDays() =>
         await lookups.GetDaysAsync();
 
@@ -23,6 +24,14 @@ public class LookoupsController(LookupService lookups) : ControllerBase
     public async Task<ActionResult<List<PositionOption>>> GetEligiblePositions(int employeeId) =>
         await lookups.GetEligiblePositionsAsync(employeeId);
     
+    [HttpGet("seats")]
+    public async Task<ActionResult<List<SeatAvailability>>> GetSeats() =>
+        await lookups.GetSeatsAsync();
+
+    [HttpGet("qualified-employees")]
+    public async Task<ActionResult<List<EmployeeOption>>> GetQualifiedEmployees(
+        [FromQuery] int positionId, [FromQuery] DateOnly? date) =>
+        await lookups.GetQualifiedEmployeesAsync(positionId, date ?? DateOnly.FromDateTime(DateTime.Today));
         
     
 }
